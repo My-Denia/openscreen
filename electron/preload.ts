@@ -142,6 +142,14 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	endHudOverlayDrag: () => {
 		ipcRenderer.send("hud-overlay-drag-end");
 	},
+	setHudNotificationHeight: (height: number) => ipcRenderer.send("hud-notification-height", height),
+	onHudNotificationsClosed: (callback: () => void) => {
+		const listener = () => callback();
+		ipcRenderer.on("hud-notifications-closed", listener);
+		return () => ipcRenderer.removeListener("hud-notifications-closed", listener);
+	},
+	showHudLanguageMenu: (activeLocale: string, x: number, y: number) =>
+		ipcRenderer.invoke("hud-overlay-language-menu", activeLocale, x, y) as Promise<string | null>,
 	setHudOverlaySize: (
 		width: number,
 		height: number,
@@ -437,6 +445,10 @@ contextBridge.exposeInMainWorld("electronAPI", {
 	/** Native waveform peaks, disk-cached. See electron/media/audioPeaks.ts. */
 	getAudioPeaks: (filePath: string, durationSec: number) => {
 		return ipcRenderer.invoke("get-audio-peaks", filePath, durationSec);
+	},
+	/** Silent stretches of a clip's audio, streamed natively. See electron/media/silenceDetection.ts. */
+	detectSilences: (filePath: string) => {
+		return ipcRenderer.invoke("detect-silences", filePath);
 	},
 	readFileChunk: (filePath: string, offset: number, length: number) => {
 		return ipcRenderer.invoke("read-file-chunk", filePath, offset, length);

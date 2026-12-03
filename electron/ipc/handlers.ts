@@ -11,7 +11,6 @@ import {
 	BrowserWindow,
 	clipboard,
 	desktopCapturer,
-	dialog,
 	ipcMain,
 	safeStorage,
 	screen,
@@ -108,6 +107,7 @@ import {
 import { storeEffectImage } from "../media/effectImage";
 import { findMediaLinksByFingerprint, registerMediaLinks } from "../media/mediaLinksRegistry";
 import { relinkProjectMedia } from "../media/projectMediaRelinker";
+import { type DetectSilencesResult, detectSilences } from "../media/silenceDetection";
 import {
 	DEFAULT_HOLD_SEC,
 	ensureStillClip,
@@ -1981,13 +1981,17 @@ async function resolveMediaLinksForVideo(videoPath: string): Promise<{
  * the menu/tray "Save Diagnostics" entry point in main.ts, which has no
  * renderer-side `projectState`/`logs` to offer and does not need to.
  */
-export async function exportDiagnosticFile(payload: {
-	error: string;
-	stack?: string;
-	projectState: unknown;
-	logs: string[];
-}) {
-	const { filePath, canceled } = await dialog.showSaveDialog({
+export async function exportDiagnosticFile(
+	payload: {
+		error: string;
+		stack?: string;
+		projectState: unknown;
+		logs: string[];
+	},
+	parent: BrowserWindow | null,
+) {
+	// Owned by the requesting window: on macOS a sheet, which an app switch cannot bury (#1667).
+	const { filePath, canceled } = await showSaveDialogOver(parent, {
 		title: "Save Diagnostic File",
 		defaultPath: `openscreen-diagnostic-${Date.now()}.zip`,
 		filters: [{ name: "ZIP", extensions: ["zip"] }],
@@ -4868,6 +4872,22 @@ export function registerIpcHandlers(
 		},
 	);
 
+	// Silent stretches of a clip's own audio, for the editor's "cut the silences" offer
+	// (see media/silenceDetection). The audio is streamed through ffmpeg, so a long recording
+	// costs no more memory than a short one; a file with no audio is `success` with nothing.
+	ipcMain.handle("detect-silences", async (_, filePath: string): Promise<DetectSilencesResult> => {
+		try {
+			// Same approval gate as every other read of a renderer-supplied path.
+			const normalizedPath = readableApprovedPath(filePath);
+			if (!normalizedPath) {
+				return { success: false, message: "File path is not approved" };
+			}
+			return await detectSilences(normalizedPath);
+		} catch (error) {
+			return { success: false, message: String(error) };
+		}
+	});
+
 	// The loudness-normalisation gain the export applies to a voice file, measured by the
 	// compositor over the whole file and cached there, so the preview plays the voice at the
 	// level the export writes it. `gainDb: 0` whenever there is nothing to apply — no addon, a
@@ -5388,8 +5408,10 @@ export function registerIpcHandlers(
 
 	ipcMain.handle(
 		"save-diagnostic",
-		async (_, payload: { error: string; stack?: string; projectState: unknown; logs: string[] }) =>
-			exportDiagnosticFile(payload),
+		async (
+			event,
+			payload: { error: string; stack?: string; projectState: unknown; logs: string[] },
+		) => exportDiagnosticFile(payload, BrowserWindow.fromWebContents(event.sender)),
 	);
 
 	// Same one-instance rule: the service serialises its writes per instance. The folder is
